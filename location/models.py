@@ -1,4 +1,3 @@
-# location/models.py
 from django.db import models
 from django.core.cache import cache
 from django.utils.text import slugify
@@ -13,8 +12,8 @@ import hashlib
 # ============================================
 class BaseModel(models.Model):
     """Abstract base model with common fields and caching"""
-    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-    updated_at = models.DateTimeField(auto_now=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True, null=True, blank=True)
     
     class Meta:
         abstract = True

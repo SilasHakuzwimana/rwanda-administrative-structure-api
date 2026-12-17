@@ -16,7 +16,10 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-d*(zv3ybisw^um6ima*)7=c@78c2h*2$xx67$h8b-bz_^6n&r&')
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("The SECRET_KEY environment variable must be set.")
 
 # Redis Configuration - Build from components
 REDIS_HOST = os.environ.get('REDIS_HOST', 'localhost')
@@ -118,7 +121,7 @@ else:
             'ENGINE': 'django.db.backends.postgresql',
             'NAME': os.environ.get('DB_NAME', 'wars_db'),
             'USER': os.environ.get('DB_USER', 'wars_user'),
-            'PASSWORD': os.environ.get('DB_PASSWORD', 'wars_password_2024'),
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
             'HOST': os.environ.get('DB_HOST', 'localhost'),
             'PORT': os.environ.get('DB_PORT', '5432'),
             'OPTIONS':{

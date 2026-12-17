@@ -1,33 +1,46 @@
 version: "3.8"
 
 services:
-  postgres:
+  # ============================================
+  # 1. POSTGRESQL PRIMARY (Write)
+  # ============================================
+  postgres_primary:
     image: postgres:16-alpine
-    container_name: rwanda-postgres
+    container_name: rwanda-postgres-primary
     environment:
       POSTGRES_USER: ${DB_USER:-wars_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-wars_password_2024}
       POSTGRES_DB: ${DB_NAME:-wars_db}
       POSTGRES_INITDB_ARGS: "--locale=en_US.UTF-8"
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "${DB_PORT:-5433}:5432" # ✅ Changed default to avoid conflict
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_primary_data:/var/lib/postgresql/data
       - ./backup:/docker-entrypoint-initdb.d
+      - ./postgresql.conf:/etc/postgresql/postgresql.conf
     command: >
       postgres
-      -c shared_buffers=256MB
-      -c effective_cache_size=1GB
-      -c maintenance_work_mem=128MB
-      -c work_mem=16MB
-      -c max_connections=100
+      -c shared_buffers=2GB
+      -c effective_cache_size=6GB
+      -c maintenance_work_mem=256MB
+      -c work_mem=32MB
+      -c max_connections=200
+      -c wal_level=replica
+      -c max_wal_senders=10
+      -c wal_keep_size=128MB
+      -c max_replication_slots=10
+      -c hot_standby=on
+      -c hot_standby_feedback=on
       -c log_statement=all
       -c log_duration=on
+      -c log_line_prefix='%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h '
+      -c shared_preload_libraries='pg_stat_statements'
+      -c pg_stat_statements.track=all
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-wars_user} -d ${POSTGRES_DB:-wars_db}",
+          "pg_isready -U ${DB_USER:-wars_user} -d ${DB_NAME:-wars_db}",
         ]
       interval: 10s
       timeout: 5s
@@ -35,15 +48,128 @@ services:
     restart: unless-stopped
     networks:
       - rwanda_network
+    labels:
+      - "prometheus-job=postgresql"
+      - "prometheus-port=9187"
 
+  # ============================================
+  # 2. POSTGRESQL READ REPLICA 1
+  # ============================================
+  postgres_replica1:
+    image: postgres:16-alpine
+    container_name: rwanda-postgres-replica1
+    environment:
+      POSTGRES_USER: ${DB_USER:-wars_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-wars_password_2024}
+      POSTGRES_DB: ${DB_NAME:-wars_db}
+      POSTGRES_INITDB_ARGS: "--locale=en_US.UTF-8"
+    ports:
+      - "${DB_REPLICA_PORT1:-5434}:5432" # ✅ Changed default
+    volumes:
+      - postgres_replica1_data:/var/lib/postgresql/data
+    command: >
+      postgres
+      -c shared_buffers=256MB
+      -c effective_cache_size=1GB
+      -c maintenance_work_mem=128MB
+      -c work_mem=16MB
+      -c max_connections=100
+      -c hot_standby=on
+      -c hot_standby_feedback=on
+      -c max_standby_archive_delay=30s
+      -c max_standby_streaming_delay=30s
+      -c wal_receiver_status_interval=10s
+    depends_on:
+      postgres_primary:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-wars_user} -d ${DB_NAME:-wars_db}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus-job=postgresql-replica1"
+      - "prometheus-port=9188"
+
+  # ============================================
+  # 3. POSTGRESQL READ REPLICA 2
+  # ============================================
+  postgres_replica2:
+    image: postgres:16-alpine
+    container_name: rwanda-postgres-replica2
+    environment:
+      POSTGRES_USER: ${DB_USER:-wars_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-wars_password_2024}
+      POSTGRES_DB: ${DB_NAME:-wars_db}
+      POSTGRES_INITDB_ARGS: "--locale=en_US.UTF-8"
+    ports:
+      - "${DB_REPLICA_PORT2:-5435}:5432" # ✅ Changed default
+    volumes:
+      - postgres_replica2_data:/var/lib/postgresql/data
+    command: >
+      postgres
+      -c shared_buffers=256MB
+      -c effective_cache_size=1GB
+      -c maintenance_work_mem=128MB
+      -c work_mem=16MB
+      -c max_connections=100
+      -c hot_standby=on
+      -c hot_standby_feedback=on
+      -c max_standby_archive_delay=30s
+      -c max_standby_streaming_delay=30s
+      -c wal_receiver_status_interval=10s
+    depends_on:
+      postgres_primary:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-wars_user} -d ${DB_NAME:-wars_db}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus-job=postgresql-replica2"
+      - "prometheus-port=9189"
+
+  # ============================================
+  # 4. REDIS CACHE
+  # ============================================
   redis:
-    image: redis:alpine
+    image: redis:7-alpine
     container_name: rwanda-redis
     ports:
-      - "${REDIS_PORT:-6379}:6379"
-    command: sh -c "redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD}"
+      - "${REDIS_PORT:-6380}:6379" # ✅ Changed default
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD:-redis_password}
+      --save 900 1
+      --save 300 10
+      --save 60 10000
     healthcheck:
-      test: ["CMD", "redis-cli", "${REDIS_PASSWORD}", "ping"]
+      test:
+        [
+          "CMD",
+          "redis-cli",
+          "--pass",
+          "${REDIS_PASSWORD:-redis_password}",
+          "ping",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -53,8 +179,87 @@ services:
     networks:
       - rwanda_network
     environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_password}
+    labels:
+      - "prometheus-job=redis"
+      - "prometheus-port=9121"
 
+  # ============================================
+  # 5. DJANGO APPLICATION
+  # ============================================
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rwanda-web
+    environment:
+      - DATABASE_URL=postgresql://${DB_USER:-wars_user}:${DB_PASSWORD:-wars_password_2024}@postgres_primary:5432/${DB_NAME:-wars_db}
+      - REPLICA1_URL=postgresql://${DB_USER:-wars_user}:${DB_PASSWORD:-wars_password_2024}@postgres_replica1:5432/${DB_NAME:-wars_db}
+      - REPLICA2_URL=postgresql://${DB_USER:-wars_user}:${DB_PASSWORD:-wars_password_2024}@postgres_replica2:5432/${DB_NAME:-wars_db}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-redis_password}@redis:6379/1
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-secret-key-change-in-production}
+      - DEBUG=${DEBUG:-False}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
+    volumes:
+      - .:/app
+      - static_volume:/app/staticfiles
+      - media_volume:/app/media
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres_primary:
+        condition: service_healthy
+      postgres_replica1:
+        condition: service_healthy
+      postgres_replica2:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "
+      python manage.py migrate &&
+      python manage.py collectstatic --noinput &&
+      gunicorn rwanda_admin_api.wsgi:application --workers=4 --threads=2 --bind=0.0.0.0:8000
+      "
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus-job=django"
+      - "prometheus-port=8000"
+
+  # ============================================
+  # 6. NGINX LOAD BALANCER
+  # ============================================
+  nginx:
+    image: nginx:alpine
+    container_name: rwanda-nginx
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - static_volume:/staticfiles
+      - media_volume:/media
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - web
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+
+  # ============================================
+  # 7. PgAdmin (Database Management)
+  # ============================================
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: rwanda-pgadmin
@@ -62,9 +267,158 @@ services:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-hakusilas@gmail.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
     ports:
-      - "${PGADMIN_PORT:-5050}:80"
+      - "${PGADMIN_PORT:-5051}:80" # ✅ Changed default
     depends_on:
-      - postgres
+      - postgres_primary
+      - postgres_replica1
+      - postgres_replica2
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+
+  # ============================================
+  # 8. PROMETHEUS (Metrics Collection)
+  # ============================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: rwanda-prometheus
+    volumes:
+      - ${PWD}/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9091}:9090" # ✅ Changed default
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/usr/share/prometheus/console_libraries"
+      - "--web.console.templates=/usr/share/prometheus/consoles"
+      - "--web.enable-lifecycle"
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus=monitoring"
+
+  # ============================================
+  # 9. GRAFANA (Visualization)
+  # ============================================
+  grafana:
+    image: grafana/grafana:latest
+    container_name: rwanda-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin123}
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-simple-json-datasource
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000" # ✅ Changed default
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+
+  # ============================================
+  # 10. POSTGRES EXPORTER (Metrics)
+  # ============================================
+  postgres_exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:latest
+    container_name: rwanda-postgres-exporter
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${DB_USER:-wars_user}:${DB_PASSWORD:-wars_password_2024}@postgres_primary:5432/${DB_NAME:-wars_db}?sslmode=disable"
+      DATA_SOURCE_REPLICA1: "postgresql://${DB_USER:-wars_user}:${DB_PASSWORD:-wars_password_2024}@postgres_replica1:5432/${DB_NAME:-wars_db}?sslmode=disable"
+      DATA_SOURCE_REPLICA2: "postgresql://${DB_USER:-wars_user}:${DB_PASSWORD:-wars_password_2024}@postgres_replica2:5432/${DB_NAME:-wars_db}?sslmode=disable"
+    ports:
+      - "9187:9187"
+    depends_on:
+      - postgres_primary
+      - postgres_replica1
+      - postgres_replica2
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus=monitoring"
+
+  # ============================================
+  # 11. REDIS EXPORTER (Metrics)
+  # ============================================
+  redis_exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: rwanda-redis-exporter
+    environment:
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+    ports:
+      - "9121:9121"
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus=monitoring"
+
+  # ============================================
+  # 12. NODE EXPORTER (System Metrics)
+  # ============================================
+  node_exporter:
+    image: prom/node-exporter:latest
+    container_name: rwanda-node-exporter
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus=monitoring"
+
+  # ============================================
+  # 13. CADVISOR (Container Metrics)
+  # ============================================
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: rwanda-cadvisor
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    networks:
+      - rwanda_network
+    labels:
+      - "prometheus=monitoring"
+
+  # ============================================
+  # 14. ALERT MANAGER (Alerting)
+  # ============================================
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: rwanda-alertmanager
+    volumes:
+      - ./alertmanager:/etc/alertmanager # ✅ Mount directory
+      - alertmanager_data:/alertmanager
+    ports:
+      - "${ALERTMANAGER_PORT:-9094}:9093" # ✅ Changed default
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
     restart: unless-stopped
     networks:
       - rwanda_network
@@ -72,7 +426,15 @@ services:
 networks:
   rwanda_network:
     driver: bridge
+    name: rwanda_network
 
 volumes:
-  postgres_data:
+  postgres_primary_data:
+  postgres_replica1_data:
+  postgres_replica2_data:
   redis_data:
+  static_volume:
+  media_volume:
+  prometheus_data:
+  grafana_data:
+  alertmanager_data:

@@ -1,0 +1,70 @@
+groups:
+  - name: database_alerts
+    rules:
+      - alert: HighReplicationLag
+        expr: pg_replication_lag > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High replication lag on replica"
+
+      - alert: DatabaseDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database is down"
+
+      - alert: HighQueryTime
+        expr: pg_stat_activity_max_time > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High query time detected"
+
+  - name: api_alerts
+    rules:
+      - alert: HighResponseTime
+        expr: rate(django_response_time_sum[5m]) / rate(django_response_time_count[5m]) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High response time"
+
+      - alert: HighErrorRate
+        expr: sum(rate(django_errors_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High error rate detected"
+
+      - alert: SlowQueries
+        expr: rate(django_slow_queries_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Too many slow queries"
+
+  - name: cache_alerts
+    rules:
+      - alert: LowCacheHitRatio
+        expr: redis_cache_hit_ratio < 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low cache hit ratio"
+
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory usage high"

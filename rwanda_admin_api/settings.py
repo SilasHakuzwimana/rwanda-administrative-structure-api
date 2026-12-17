@@ -101,7 +101,7 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "rwanda_admin_api.wsgi.application"
 
-# Database - Use PostgreSQL with DATABASE_URL from Render
+# Database - PostgreSQL (hosted on Aiven) via DATABASE_URL
 # The if condition allows local development with hardcoded values
 if os.environ.get('DATABASE_URL'):
     DATABASES = {

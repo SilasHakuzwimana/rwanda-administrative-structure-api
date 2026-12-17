@@ -81,7 +81,7 @@ This API provides programmatic access to Rwanda's complete administrative hierar
 | ----------------- | ---------------------------------------- |
 | **Backend**       | Django 6.1                               |
 | **API Framework** | Django REST Framework 3.15               |
-| **Database**      | PostgreSQL (with SQLite for development) |
+| **Database**      | PostgreSQL (hosted on Aiven)             |
 | **Cache**         | Redis 7+                                 |
 | **Server**        | Gunicorn / WhiteNoise                    |
 | **Profiling**     | Django Debug Toolbar / Silk              |
@@ -125,10 +125,10 @@ Example Output:
 
 ### Prerequisites
 
-Python 3.11+
-PostgreSQL (optional, SQLite for development)
-Redis (for caching, optional)
-pip and virtualenv
+- Python 3.11+
+- PostgreSQL (production runs on Aiven; a local PostgreSQL instance works for development)
+- Redis (for caching, optional)
+- pip and virtualenv
 
 ### Installation
 
@@ -337,13 +337,14 @@ rwanda-administrative-structure-api/
 
 Create a .env file in the root directory:
 
-````bash
+```bash
 # Django Settings
 SECRET_KEY=your-secret-key-here
 DEBUG=True
 ALLOWED_HOSTS=localhost,127.0.0.1
 
-# Database
+# Database (PostgreSQL hosted on Aiven in production)
+# Aiven example: postgres://avnadmin:<password>@<service>.aivencloud.com:<port>/defaultdb?sslmode=require
 DATABASE_URL=postgresql://user:pass@localhost:5432/wars_db
 DB_NAME=wars_db
 DB_USER=wars_user
@@ -366,7 +367,9 @@ EMAIL_PORT=587
 EMAIL_USER=your-email@gmail.com
 EMAIL_PASSWORD=your-app-password
 ```
-🐳 Docker Deployment
+
+### 🐳 Docker Deployment
+
 ```bash
 # Build and run with Docker Compose
 docker-compose up -d
